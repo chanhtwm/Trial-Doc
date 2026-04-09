@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DocMaster - A&E 文件管理系統</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap');
+        
+        body { font-family: 'Inter', sans-serif; }
+        .font-mono { font-family: 'JetBrains Mono', monospace; }
+        
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; height: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        
+        /* Obsolete Watermark */
+        .watermark {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%) rotate(-30deg);
+            font-size: 120px;
+            font-weight: 900;
+            color: rgba(15, 23, 42, 0.03);
+            border: 15px solid rgba(15, 23, 42, 0.03);
+            padding: 0 40px;
+            pointer-events: none;
+            user-select: none;
+            white-space: nowrap;
+            z-index: 0;
+        }
+
+        /* Prose styles */
+        .prose h1 { font-size: 1.5rem; font-weight: 700; margin-bottom: 1rem; color: #0f172a; border-bottom: 1px solid #f1f5f9; padding-bottom: 0.5rem; }
+        .prose h2 { font-size: 1.25rem; font-weight: 700; margin-top: 1.5rem; margin-bottom: 0.75rem; color: #1e293b; }
+        .prose p { margin-bottom: 1rem; line-height: 1.6; color: #475569; }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 h-screen overflow-hidden">
+    <div id="app" class="flex h-full">
+        <!-- 左側導覽 -->
+        <aside class="w-64 bg-slate-900 text-slate-400 flex flex-col shrink-0">
+            <div class="p-6 border-b border-slate-800/50">
+                <h1 class="text-xl font-bold text-white flex items-center gap-2">
+                    <i data-lucide="shield-check" class="text-indigo-400"></i> DocMaster
+                </h1>
+                <p class="text-[10px] mt-1 text-slate-500 uppercase tracking-widest font-bold">A&E Document Control</p>
+            </div>
+            <nav class="flex-1 px-3 py-4 space-y-1 overflow-y-auto custom-scrollbar">
+                <button 
+                    v-for="cat in navCategories" 
+                    :key="cat.id"
+                    @click="activeCategory = cat.id"
+                    :class="['w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-all text-left', 
+                            activeCategory === cat.id ? 'bg-indigo-600 text-white shadow-lg' : 'hover:bg-slate-800 hover:text-slate-100']"
+                >
+                    <i :data-lucide="cat.icon" class="w-4 h-4"></i>
+                    <span class="truncate">{{ cat.name }}</span>
+                </button>
+            </nav>
+        </aside>
+
+        <!-- 右側主區域 -->
+        <main class="flex-1 flex flex-col overflow-hidden">
+            <!-- 上半部：列表 -->
+            <section class="h-1/2 bg-white flex flex-col border-b border-slate-200 relative">
+                <div class="p-4 flex items-center justify-between bg-slate-50 border-b">
+                    <div class="flex items-center gap-4">
+                        <h2 class="font-bold text-slate-700 flex items-center gap-2 text-sm uppercase">
+                            <i data-lucide="file-search" class="w-4 h-4 text-indigo-600"></i> 文件庫清單
+                        </h2>
+                        <div class="relative">
+                            <i data-lucide="search" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-3.5 h-3.5"></i>
+                            <input 
+                                type="text"
+                                v-model="searchTerm"
+                                placeholder="搜尋標題、編號..."
+                                class="w-80 pl-9 pr-4 py-1.5 bg-white border rounded-md text-xs outline-none focus:ring-1 focus:ring-indigo-500 shadow-sm"
+                            >
+                        </div>
+                    </div>
+                    <div class="flex gap-2 items-center">
+                        <transition name="fade">
+                            <span v-if="uploadStatus" class="text-[10px] text-indigo-600 font-bold bg-indigo-50 px-2 py-1 rounded border border-indigo-100 animate-pulse">
+                                {{ uploadStatus }}
+                            </span>
+                        </transition>
+                        <input type="file" ref="fileInput" class="hidden" accept=".docx,.doc" @change="handleWordUpload">
+                        <button 
+                            @click="$refs.fileInput.click()" 
+                            :disabled="isUploading"
+                            class="flex items-center gap-2 px-4 py-2 text-indigo-600 bg-white border border-indigo-200 rounded-md text-xs font-bold hover:bg-indigo-50 shadow-sm transition-all"
+                        >
+                            <i v-if="isUploading" data-lucide="upload-cloud" class="w-3.5 h-3.5 animate-bounce"></i>
+                            <i v-else data-lucide="file-up" class="w-3.5 h-3.5"></i>
+                            上載 Word
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex-1 overflow-auto custom-scrollbar">
+                    <table class="w-full text-left border-collapse">
+                        <thead class="sticky top-0 bg-slate-50 border-b z-10 shadow-sm">
+                            <tr class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                                <th class="px-6 py-3">狀態</th>
+                                <th class="px-6 py-3">系統編碼</th>
+                                <th class="px-6 py-3">文件標題</th>
+                                <th class="px-6 py-3">負責人</th>
+                                <th class="px-6 py-3">下次審核</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            <tr 
+                                v-for="doc in filteredDocs" 
+                                :key="doc.id"
+                                @click="selectDoc(doc)"
+                                :class="['cursor-pointer transition-colors', 
+                                        selectedDoc?.id === doc.id ? 'bg-indigo-50/50' : 'hover:bg-slate-50',
+                                        doc.status === 'obsolete' ? 'opacity-50 grayscale' : '']"
+                            >
+                                <td class="px-6 py-4">
+                                    <span v-if="doc.status === 'obsolete'" class="px-2 py-0.5 bg-slate-200 text-slate-600 text-[9px] font-bold rounded">OBSOLETE</span>
+                                    <span v-else class="px-2 py-0.5 bg-emerald-100 text-emerald-600 text-[9px] font-bold rounded">ACTIVE</span>
+                                </td>
+                                <td class="px-6 py-4 font-mono text-[11px] font-bold text-indigo-600">{{ doc.docNumber }}</td>
+                                <td class="px-6 py-4">
+                                    <div class="flex flex-col">
+                                        <span class="text-sm font-medium text-slate-800">{{ doc.title }}</span>
+                                        <span class="text-[10px] text-slate-400">{{ doc.category }}</span>
+                                    </div>
+                                </td>
+                                <td class="px-6 py-4 text-xs text-slate-600">{{ doc.owner }}</td>
+                                <td :class="['px-6 py-4 text-xs font-bold', doc.status === 'obsolete' ? 'text-slate-400' : 'text-rose-500']">
+                                    {{ doc.status === 'obsolete' ? 'N/A' : doc.nextReviewDate }}
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- 下半部：詳細與預覽 -->
+            <section class="h-1/2 bg-slate-50 flex overflow-hidden">
+                <div v-if="selectedDoc" class="flex w-full h-full">
+                    <!-- 左側資料區 (45%) -->
+                    <div class="w-[45%] bg-white border-r overflow-y-auto p-8 shadow-sm custom-scrollbar">
+                        <div class="flex justify-between items-start mb-8 border-b pb-6">
+                            <div>
+                                <h3 class="text-sm font-bold text-slate-700 uppercase tracking-widest flex items-center gap-2">
+                                    <i data-lucide="file-text" class="w-4 h-4 text-indigo-500"></i> 文件管理
+                                </h3>
+                                <div class="flex gap-2 mt-2">
+                                    <button 
+                                        v-if="selectedDoc.status === 'obsolete'" 
+                                        @click="toggleObsolete"
+                                        class="flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-600 rounded border border-emerald-100 text-[10px] font-bold hover:bg-emerald-100 transition-colors"
+                                    >
+                                        <i data-lucide="refresh-cw" class="w-3 h-3"></i> 重新啟用文件
+                                    </button>
+                                    <button 
+                                        v-else 
+                                        @click="toggleObsolete"
+                                        class="flex items-center gap-1.5 px-3 py-1 bg-rose-50 text-rose-600 rounded border border-rose-100 text-[10px] font-bold hover:bg-rose-100 transition-colors"
+                                    >
+                                        <i data-lucide="archive" class="w-3 h-3"></i> 標記為作廢 (Obsolete)
+                                    </button>
+                                </div>
+                            </div>
+                            
+                            <div v-if="isEditing" class="flex gap-2">
+                                <button @click="isEditing = false" class="text-[11px] px-3 py-1 text-slate-500">取消</button>
+                                <button @click="saveDoc" class="text-[11px] px-4 py-1.5 bg-indigo-600 text-white rounded-md font-bold shadow-md">儲存</button>
+                            </div>
+                            <button 
+                                v-else
+                                :disabled="selectedDoc.status === 'obsolete'"
+                                @click="startEdit"
+                                class="flex items-center gap-2 px-3 py-1.5 text-xs text-indigo-600 border border-indigo-100 rounded-md hover:bg-indigo-50 disabled:opacity-30 disabled:cursor-not-allowed font-bold"
+                            >
+                                <i data-lucide="edit-3" class="w-3.5 h-3.5"></i> 編輯資料
+                            </button>
+                        </div>
+
+                        <div class="space-y-6">
+                            <!-- 作廢警告 -->
+                            <div v-if="selectedDoc.status === 'obsolete'" class="p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-3">
+                                <i data-lucide="alert-circle" class="w-5 h-5 text-amber-500 shrink-0"></i>
+                                <div>
+                                    <p class="text-xs font-bold text-amber-800 uppercase tracking-tight">作廢記錄</p>
+                                    <p class="text-[11px] text-amber-700 mt-0.5">
+                                        此文件已於 <span class="font-bold underline">{{ selectedDoc.obsoleteDate }}</span> 由 <span class="font-bold">{{ selectedDoc.obsoleteBy }}</span> 執行作廢。
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div class="p-4 bg-slate-50 rounded-xl border border-slate-100">
+                                <label class="text-[10px] font-bold text-slate-400 uppercase block mb-1.5">系統編碼</label>
+                                <p class="text-base font-mono font-bold text-indigo-600 tracking-tight">
+                                    {{ isEditing ? editForm.docNumber : selectedDoc.docNumber }}
+                                </p>
+                            </div>
+
+                            <div>
+                                <label class="text-[10px] font-bold text-slate-500 uppercase block mb-1.5">負責人 (Owner)</label>
+                                <input 
+                                    v-if="isEditing"
+                                    type="text"
+                                    v-model="editForm.owner"
+                                    class="w-full px-4 py-2.5 border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-indigo-500/20 shadow-sm"
+                                >
+                                <p v-else class="text-sm font-bold text-slate-700">{{ selectedDoc.owner }}</p>
+                            </div>
+
+                            <div class="grid grid-cols-2 gap-4">
+                                <div class="space-y-1.5">
+                                    <label class="text-[10px] font-bold text-slate-500 uppercase">類別碼</label>
+                                    <select v-if="isEditing" v-model="editForm.typeCode" @change="updateDocNumber" class="w-full p-2.5 border border-slate-200 rounded-lg text-sm">
+                                        <option v-for="c in categoryCodes" :key="c" :value="c">{{ c }}</option>
+                                    </select>
+                                    <div v-else class="px-3 py-2 bg-slate-100 text-slate-600 rounded-lg text-xs font-bold border border-slate-200 inline-block">
+                                        {{ selectedDoc.typeCode }}
+                                    </div>
+                                </div>
+                                <div class="space-y-1.5">
+                                    <label class="text-[10px] font-bold text-slate-500 uppercase">託管單位</label>
+                                    <select v-if="isEditing" v-model="editForm.custodyBody" @change="updateDocNumber" class="w-full p-2.5 border border-slate-200 rounded-lg text-sm">
+                                        <option v-for="c in custodyBodies" :key="c" :value="c">{{ c }}</option>
+                                    </select>
+                                    <div v-else class="px-3 py-2 bg-slate-100 text-slate-600 rounded-lg text-xs font-bold border border-slate-200 inline-block">
+                                        {{ selectedDoc.custodyBody }}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="pt-6 border-t border-slate-100 space-y-4">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-[10px] text-slate-500 font-bold uppercase">最後審核日期</span>
+                                    <p class="text-xs text-slate-700 font-mono">{{ selectedDoc.reviewDate }}</p>
+                                </div>
+                                <div :class="['flex items-center justify-between p-3 rounded-xl border transition-all', 
+                                            selectedDoc.status === 'obsolete' ? 'bg-slate-100 border-slate-200' : 'bg-rose-50 border-rose-100']">
+                                    <label class="text-[10px] text-rose-500 font-bold uppercase flex items-center gap-1.5">
+                                        <i data-lucide="calendar-days" class="w-3.5 h-3.5"></i> 下次審核日期
+                                    </label>
+                                    <input 
+                                        v-if="isEditing"
+                                        type="date"
+                                        v-model="editForm.nextReviewDate"
+                                        class="p-1.5 border border-rose-200 rounded text-xs outline-none"
+                                    >
+                                    <span v-else :class="['text-sm font-bold font-mono tracking-tight', selectedDoc.status === 'obsolete' ? 'text-slate-400' : 'text-rose-600']">
+                                        {{ selectedDoc.status === 'obsolete' ? 'N/A' : selectedDoc.nextReviewDate }}
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div v-if="isEditing" class="pt-4">
+                                <label class="text-[10px] font-bold text-slate-500 uppercase block mb-2">編輯內容 (Markdown)</label>
+                                <textarea 
+                                    v-model="editForm.content"
+                                    class="w-full h-32 p-3 border border-slate-200 rounded-lg text-xs font-mono outline-none shadow-inner"
+                                ></textarea>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 右側預覽區 -->
+                    <div class="flex-1 overflow-y-auto p-12 bg-white flex justify-center shadow-inner relative overflow-x-hidden custom-scrollbar">
+                        <div v-if="selectedDoc.status === 'obsolete'" class="watermark">OBSOLETE</div>
+                        
+                        <div class="w-full max-w-xl relative z-10">
+                            <header class="mb-10 pb-6 border-b border-slate-100">
+                                <div class="flex justify-between items-center mb-4">
+                                    <div v-if="selectedDoc.status === 'obsolete'" class="px-3 py-1 bg-rose-600 text-white text-[10px] font-black rounded uppercase flex items-center gap-2">
+                                        <i data-lucide="alert-triangle" class="w-3 h-3"></i> Obsolete Document
+                                    </div>
+                                    <div v-else class="px-2 py-1 bg-indigo-600 text-white text-[9px] font-bold rounded uppercase tracking-tighter">
+                                        Official Document
+                                    </div>
+                                    <span class="text-[10px] font-mono text-slate-400">Ver: {{ selectedDoc.version }}.0</span>
+                                </div>
+                                
+                                <h1 :class="['text-2xl font-extrabold tracking-tight mb-4 leading-tight', selectedDoc.status === 'obsolete' ? 'text-slate-400 line-through' : 'text-slate-900']">
+                                    {{ selectedDoc.title }}
+                                </h1>
+                                
+                                <div class="flex flex-wrap gap-y-2 gap-x-6">
+                                    <div class="flex items-center gap-2 text-xs font-semibold text-slate-600">
+                                        <i data-lucide="user-check" class="w-4 h-4 text-indigo-500"></i>
+                                        <span>負責人: <span class="text-slate-900">{{ selectedDoc.owner }}</span></span>
+                                    </div>
+                                    <div class="flex items-center gap-2 text-xs font-semibold text-slate-600">
+                                        <i data-lucide="hash" class="w-4 h-4 text-slate-400"></i>
+                                        <span>編號: <span class="text-slate-900 font-mono">{{ selectedDoc.docNumber }}</span></span>
+                                    </div>
+                                </div>
+                            </header>
+
+                            <div class="prose" :class="{'opacity-40': selectedDoc.status === 'obsolete'}">
+                                <template v-for="(line, idx) in renderedContent" :key="idx">
+                                    <h1 v-if="line.type === 'h1'">{{ line.text }}</h1>
+                                    <h2 v-else-if="line.type === 'h2'">{{ line.text }}</h2>
+                                    <p v-else>{{ line.text }}</p>
+                                </template>
+                            </div>
+
+                            <footer class="mt-16 pt-8 border-t border-slate-100 flex justify-between items-center opacity-40">
+                                <p class="text-[10px] font-mono text-slate-400 italic">Effective from: {{ selectedDoc.creationDate }}</p>
+                                <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{{ selectedDoc.status === 'obsolete' ? 'Void' : 'Confidential' }}</p>
+                            </footer>
+                        </div>
+                    </div>
+                </div>
+                <div v-else class="flex-1 flex flex-col items-center justify-center text-slate-300 gap-4">
+                    <div class="w-16 h-16 rounded-full bg-slate-100 flex items-center justify-center">
+                        <i data-lucide="file-text" class="w-8 h-8"></i>
+                    </div>
+                    <p class="italic font-medium">請在上方清單選擇一份文件</p>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script>
+        const { createApp, ref, computed, nextTick, onMounted, watch } = Vue;
+
+        createApp({
+            setup() {
+                const navCategories = [
+                    { id: 'all', name: '全部文件', icon: 'layout-grid' },
+                    { id: 'contingency', name: 'Contingency Plan', icon: 'alert-triangle' },
+                    { id: 'op_workflow', name: 'Operational Workflow', icon: 'git-branch' },
+                    { id: 'sop', name: 'SOP', icon: 'clipboard-list' },
+                    { id: 'clin_workflow', name: 'Clinical Workflow', icon: 'activity' },
+                    { id: 'clin_pathway', name: 'Clinical Pathway', icon: 'stethoscope' },
+                    { id: 'references', name: 'References', icon: 'link' },
+                    { id: 'emw_workflow', name: 'EMW Workflow', icon: 'zap' },
+                ];
+
+                const categoryCodes = ["GL", "WF", "RE", "PD"];
+                const custodyBodies = ["ADC", "ANC", "AMC", "AQC"];
+
+                const activeCategory = ref('all');
+                const isUploading = ref(false);
+                const uploadStatus = ref('');
+                const searchTerm = ref('');
+                const isEditing = ref(false);
+                const editForm = ref(null);
+
+                const documents = ref([
+                    {
+                        id: '1',
+                        docNumber: 'TKO-AED-PD-AQC-059',
+                        title: 'Emergency Power Contingency Plan',
+                        category: 'Contingency Plan',
+                        typeCode: 'PD',
+                        custodyBody: 'AQC',
+                        sequence: 59,
+                        version: 2,
+                        owner: 'Dr. Wong',
+                        creationDate: '2023-01-15',
+                        reviewDate: '2024-01-15',
+                        nextReviewDate: '2025-01-15',
+                        status: 'active',
+                        obsoleteDate: null,
+                        obsoleteBy: null,
+                        content: '# Emergency Power Contingency Plan\n\nProcedures for power failure.\n\n## 1. Preparation\nIdentify the source of failure and report to maintenance team immediately.\n\n## 2. Backup Action\nSwitch to backup generators for essential medical devices.\n\n## 3. Notification\nNotify relevant clinical departments about the status.',
+                    }
+                ]);
+
+                const selectedDoc = ref(documents.value[0]);
+
+                const filteredDocs = computed(() => {
+                    const term = searchTerm.value.toLowerCase();
+                    return documents.value.filter(doc => {
+                        const matchesSearch = 
+                            doc.title.toLowerCase().includes(term) || 
+                            doc.docNumber.toLowerCase().includes(term) ||
+                            doc.owner.toLowerCase().includes(term);
+                        
+                        const catObj = navCategories.find(c => c.id === activeCategory.value);
+                        const matchesCategory = activeCategory.value === 'all' || doc.category === catObj.name;
+                        
+                        return matchesSearch && matchesCategory;
+                    });
+                });
+
+                const renderedContent = computed(() => {
+                    const content = isEditing.value ? editForm.value.content : selectedDoc.value.content;
+                    return content.split('\n').map(line => {
+                        if (line.startsWith('# ')) return { type: 'h1', text: line.replace('# ', '') };
+                        if (line.startsWith('## ')) return { type: 'h2', text: line.replace('## ', '') };
+                        return { type: 'p', text: line };
+                    });
+                });
+
+                const selectDoc = (doc) => {
+                    selectedDoc.value = doc;
+                    isEditing.value = false;
+                };
+
+                const startEdit = () => {
+                    editForm.value = JSON.parse(JSON.stringify(selectedDoc.value));
+                    isEditing.value = true;
+                };
+
+                const generateNumber = (f) => {
+                    const seq = String(f.sequence).padStart(3, '0');
+                    return `TKO-AED-${f.typeCode}-${f.custodyBody}-${seq}`;
+                };
+
+                const updateDocNumber = () => {
+                    if (editForm.value) editForm.value.docNumber = generateNumber(editForm.value);
+                };
+
+                const saveDoc = () => {
+                    const today = new Date().toISOString().split('T')[0];
+                    editForm.value.reviewDate = today;
+                    editForm.value.docNumber = generateNumber(editForm.value);
+                    
+                    const idx = documents.value.findIndex(d => d.id === editForm.value.id);
+                    documents.value[idx] = editForm.value;
+                    selectedDoc.value = editForm.value;
+                    isEditing.value = false;
+                    uploadStatus.value = '更新成功';
+                    setTimeout(() => uploadStatus.value = '', 2000);
+                };
+
+                const toggleObsolete = () => {
+                    const doc = selectedDoc.value;
+                    const isNowObsolete = doc.status !== 'obsolete';
+                    const today = new Date().toISOString().split('T')[0];
+                    
+                    doc.status = isNowObsolete ? 'obsolete' : 'active';
+                    doc.obsoleteDate = isNowObsolete ? today : null;
+                    doc.obsoleteBy = isNowObsolete ? 'System Admin' : null;
+                    
+                    uploadStatus.value = isNowObsolete ? '已標記作廢' : '已重新啟用';
+                    setTimeout(() => uploadStatus.value = '', 2000);
+                };
+
+                const handleWordUpload = (event) => {
+                    const file = event.target.files[0];
+                    if (!file) return;
+
+                    isUploading.value = true;
+                    const fileName = file.name.replace(/\.[^/.]+$/, "");
+                    const today = new Date().toISOString().split('T')[0];
+                    const nextYear = new Date();
+                    nextYear.setFullYear(nextYear.getFullYear() + 1);
+                    
+                    setTimeout(() => {
+                        const existingIdx = documents.value.findIndex(d => d.title.toLowerCase() === fileName.toLowerCase());
+                        
+                        if (existingIdx !== -1) {
+                            const d = documents.value[existingIdx];
+                            d.version += 1;
+                            d.status = 'active';
+                            d.reviewDate = today;
+                            d.nextReviewDate = nextYear.toISOString().split('T')[0];
+                            d.content = `# ${fileName}\n\n這是一個自動模擬上載的版本 ${d.version}。\n來源檔案：${file.name}`;
+                            selectedDoc.value = d;
+                            uploadStatus.value = '版本已更新';
+                        } else {
+                            const newDoc = {
+                                id: Date.now().toString(),
+                                title: fileName,
+                                category: activeCategory.value !== 'all' ? navCategories.find(c => c.id === activeCategory.value).name : 'References',
+                                typeCode: 'RE',
+                                custodyBody: 'ADC',
+                                sequence: documents.value.length + 1,
+                                version: 1,
+                                status: 'active',
+                                owner: 'Admin',
+                                creationDate: today,
+                                reviewDate: today,
+                                nextReviewDate: nextYear.toISOString().split('T')[0],
+                                content: `# ${fileName}\n\n這是一個從 Word 匯入的新文件。\n來源檔案：${file.name}`,
+                            };
+                            newDoc.docNumber = generateNumber(newDoc);
+                            documents.value.unshift(newDoc);
+                            selectedDoc.value = newDoc;
+                            uploadStatus.value = '新文件已匯入';
+                        }
+                        isUploading.value = false;
+                        event.target.value = '';
+                        setTimeout(() => uploadStatus.value = '', 3000);
+                    }, 1000);
+                };
+
+                onMounted(() => {
+                    lucide.createIcons();
+                });
+
+                watch([activeCategory, selectedDoc, isEditing], () => {
+                    nextTick(() => lucide.createIcons());
+                });
+
+                return {
+                    navCategories, categoryCodes, custodyBodies,
+                    activeCategory, isUploading, uploadStatus, searchTerm,
+                    documents, selectedDoc, filteredDocs,
+                    isEditing, editForm, renderedContent,
+                    selectDoc, startEdit, saveDoc, toggleObsolete,
+                    handleWordUpload, updateDocNumber
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
